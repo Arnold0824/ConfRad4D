@@ -1,0 +1,55 @@
+# Datasets (keep large datasets outside Git and symlink into data/)
+data/kradar_slim/
+data/vod/
+*.tar
+*.tar.gz
+*.zip
+*.bin
+*.pcd
+*.npz
+*.pkl
+
+# Model weights, checkpoints, caches, and TensorRT / ONNX engines
+# (Pretrained weights will be released separately upon paper acceptance)
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.plan
+*.cache
+*.so
+
+# Local outputs, submissions, manuscripts, internal docs, figures, and logs
+outputs/
+submissions/
+submission_package/
+experiments/
+figures/
+manuscript/
+docs/
+revisions/
+.licenses/
+*.log
+
+# Internal cluster job queues & manuscript figure-export helpers
+scripts/opt3_*.sh
+scripts/overnight_*.sh
+scripts/launch_phase1_phase2_2xa100.sh
+scripts/eval_v18b_blackout_guard.py
+scripts/run_vod_stress_ablation.py
+scripts/export_fig*.py
+
+# Python, Numba & IDE artifacts
+__pycache__/
+*.py[cod]
+*.nbi
+*.nbc
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+.vscode/
+.idea/

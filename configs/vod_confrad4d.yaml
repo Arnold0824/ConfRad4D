@@ -1,0 +1,90 @@
+# ConfRad4D — View-of-Delft (VoD) 5-Frame 4D Radar + Front Camera ResNet-34 Configuration
+project: ConfRad4D
+dataset_name: view_of_delft
+seed: 20261215
+multiseed_list: [20261215, 20261216, 20261217]
+
+data:
+  root: data/vod/radar_5frames
+  use_lidar: false  # Hard red line: LiDAR-free instrument
+  in_point_ch: 7
+  classes: ["Car", "Pedestrian", "Cyclist"]
+  point_cloud_features: ["x", "y", "z", "rcs", "v_r", "v_r_comp", "time"]
+  point_cloud_range: [0.0, -25.6, -3.0, 51.2, 25.6, 2.0]  # Official VoD radar frame ROI
+  voxel_size: [0.16, 0.16, 5.0]                           # BEV grid: 320 x 320
+  max_pillars: 2048                                       # Empirical global max=1,782 across all 8,682 frames (7.8x faster!)
+  max_points_per_pillar: 32
+  image_size: [512, 832]                                  # [H, W] scaled from 1936x1216, divisible by 32
+  augmentation:
+    extrinsic_jitter_deg: 1.5
+    camera_degradation_prob: 0.25
+
+model:
+  name: ConfRad4D
+  radar_encoder:
+    type: PRUGE
+    use_spherical_physics: true
+    use_inverse_variance_pooling: true
+    zero_init_residual: true
+    bev_channels: 128
+  camera_encoder:
+    backbone: resnet34                                    # Ablation option: convnext_tiny, resnet18
+    pretrained: true
+    fpn_channels: 128
+    use_noref_quality_head: true
+    radar_depth_anchor_loss_weight: 0.20
+  fusion:
+    type: RGC_Fusion
+    height_anchors: 4
+    local_offset_max_px: 16.0
+    grid_sample_fp32_guard: true
+    temperature: 1.0
+    use_inverse_variance_gating: true
+  head:
+    type: HeteroscedasticCenterHead
+    predict_log_sigma: true
+    log_sigma_clamp: [-4.0, 2.5]
+    detach_sigma_branch: false
+
+loss:
+  lambda_reg: 2.0
+  lambda_iou: 1.0
+  lambda_het_laplace: 0.25
+  lambda_depth_rad: 0.20
+  lambda_gate_reg: 0.10
+
+training:
+  epochs: 80                                              # VoD train=5,139 frames; 80 epochs ~1.5h on 2xA100
+  batch_size_per_gpu: 16                                  # 2xA100 DDP => total batch 32
+  num_workers: 8
+  amp_dtype: bfloat16
+  tf32: true
+  optimizer:
+    type: AdamW
+    fused: true
+    lr_ref_b32: 0.0008
+    weight_decay: 0.01
+  scheduler:
+    type: CosineAnnealingLR
+    warmup_ratio: 0.05
+
+evaluation:
+  iou_thresholds:
+    Car: 0.5
+    Pedestrian: 0.25
+    Cyclist: 0.25
+  regions:
+    EAA: "entire_annotated_area"
+    DC: {x_cam_m: [-4.0, 4.0], z_cam_m: [0.0, 25.0]}      # Official VoD Driving Corridor
+  distance_bins_m: [[0.0, 15.0], [15.0, 30.0], [30.0, 51.2]]
+  extrinsic_stress_deg: [0.0, 0.5, 1.0, 2.0, 3.0]
+  camera_occlusion_ratios: [0.0, 0.25, 0.50, 0.75, 1.0]   # 1.0 = total camera blackout test
+  data_efficiency_ratios: [0.2, 0.4, 0.6, 0.8, 1.0]
+
+conformal:
+  method: Stratified_CSEB
+  alphas: [0.10, 0.05]
+  calibration_protocols:
+    - holdout_15pct_train_sequences
+    - sequence_5fold_cross_conformal
+  bootstrap_resamples: 1000

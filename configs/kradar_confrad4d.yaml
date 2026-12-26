@@ -1,0 +1,91 @@
+# ConfRad4D — K-Radar (Slim 4D Radar Point Cloud + Front Camera) ResNet-34 Configuration
+project: ConfRad4D
+dataset_name: kradar_slim
+seed: 20261215
+multiseed_list: [20261215, 20261216, 20261217]
+
+data:
+  root: data/kradar_slim
+  label_version: kradar_revised_label_v2_0
+  use_lidar: false  # Hard red line: LiDAR-free instrument
+  classes: ["Sedan", "Bus or Truck"]
+  weather_categories:
+    - Normal
+    - Overcast
+    - Fog
+    - Rain
+    - Sleet
+    - Lightsnow
+    - Heavysnow
+  point_cloud_range: [0.0, -16.0, -2.0, 72.0, 16.0, 7.6]  # [x_min, y_min, z_min, x_max, y_max, z_max]
+  voxel_size: [0.40, 0.40, 9.6]                           # BEV grid: 180 x 80
+  max_pillars: 2048                                       # Empirical max=1,274 (89% padding eliminated; 6x faster!)
+  max_points_per_pillar: 32
+  image_size: [384, 768]                                  # [H, W], divisible by 32 for TRT
+  augmentation:
+    extrinsic_jitter_deg: 1.5                             # Random yaw/pitch/roll jitter during training
+    camera_degradation_prob: 0.25                         # Random blur/noise/low-light/dropout
+
+model:
+  name: ConfRad4D
+  radar_encoder:
+    type: PRUGE
+    use_spherical_physics: true
+    use_inverse_variance_pooling: true
+    zero_init_residual: true
+    bev_channels: 128
+  camera_encoder:
+    backbone: resnet34                                    # Ablation option: convnext_tiny, resnet18
+    pretrained: true
+    fpn_channels: 128
+    use_noref_quality_head: true
+    radar_depth_anchor_loss_weight: 0.20
+  fusion:
+    type: RGC_Fusion
+    height_anchors: 4
+    local_offset_max_px: 16.0                             # Absorbs up to ±3 deg extrinsic drift
+    grid_sample_fp32_guard: true                          # Mandatory bf16 safety rule
+    temperature: 1.0
+    use_inverse_variance_gating: true
+  head:
+    type: HeteroscedasticCenterHead
+    predict_log_sigma: true                               # (log_sx, log_sy, log_sz, log_stheta)
+    log_sigma_clamp: [-4.0, 2.5]
+    detach_sigma_branch: false                            # Pivot F2: flip to true if joint NLL hurts mAP
+
+loss:
+  lambda_reg: 2.0
+  lambda_iou: 1.0
+  lambda_het_laplace: 0.25
+  lambda_depth_rad: 0.20
+  lambda_gate_reg: 0.10
+
+training:
+  epochs: 40
+  batch_size_per_gpu: 16                                  # 2xA100 DDP => total batch 32
+  num_workers: 8
+  amp_dtype: bfloat16
+  tf32: true
+  optimizer:
+    type: AdamW
+    fused: true
+    lr_ref_b32: 0.0008
+    weight_decay: 0.01
+  scheduler:
+    type: CosineAnnealingLR
+    warmup_ratio: 0.05
+
+evaluation:
+  iou_thresholds: [0.3, 0.5]
+  distance_bins_m: [[0.0, 20.0], [20.0, 40.0], [40.0, 72.0]]
+  extrinsic_stress_deg: [0.0, 0.5, 1.0, 2.0, 3.0]
+
+conformal:
+  method: Stratified_CSEB
+  alphas: [0.10, 0.05]                                    # 90% and 95% GUM spatial error envelopes
+  calibration_protocols:
+    - holdout_15pct_train_sequences
+    - sequence_5fold_cross_conformal
+    - cross_weather_clear_to_adverse_online
+  online_step_size_eta: 0.02
+  bootstrap_resamples: 1000
